@@ -1,0 +1,21 @@
+config DMABUF_HEAPS_SYSTEM
+	bool "DMA-BUF System Heap"
+	depends on DMABUF_HEAPS
+	help
+	  Choose this option to enable the system dmabuf heap. The system heap
+	  is backed by pages from the buddy allocator. If in doubt, say Y.
+
+config DMABUF_HEAPS_CMA
+	bool "DMA-BUF CMA Heap"
+	depends on DMABUF_HEAPS && DMA_CMA
+	help
+	  Choose this option to enable dma-buf CMA heap. This heap is backed
+	  by the Contiguous Memory Allocator (CMA). If your system has these
+	  regions, you should say Y here.
+
+config DMABUF_HEAPS_LEGACY_ION
+	bool "Legacy Android ION fd ABI compatibility"
+	depends on DMABUF_HEAPS_SYSTEM && OF_RESERVED_MEM
+	select DMABUF_HEAPS_CMA
+	help
+	  Expose /dev/ion and map the legacy QSEECom heap to CMA memory.

@@ -1,0 +1,134 @@
+Linux 6.12 bring-up for Xiaomi Pad 6 (pipa)
+================================================
+
+This repository is a private development snapshot of the Linux 6.12 bring-up
+for the Xiaomi Pad 6 (pipa, SM8250). It is not a production-ready kernel and
+must not be treated as a replacement for the known-working Xiaomi 4.19 kernel.
+
+Snapshot identity
+-----------------
+
+* Upstream base: https://github.com/pipa-mainline/linux.git
+* Development branch: ``pipa-6.12-touch-bringup-20261124``
+* Base commit before the local bring-up changes:
+  ``220aee40d79e27316b5898987423ff4b009b32c6``
+* Primary configuration: ``arch/arm64/configs/pipa_defconfig``
+* HyperOS configuration alias: ``arch/arm64/configs/pipa_hos4_defconfig``
+* Device tree: ``arch/arm64/boot/dts/qcom/sm8250-xiaomi-pipa.dts``
+
+The tree intentionally includes the local compatibility code, built-in
+firmware and KernelSU source that were used by the tested boot image. Build
+logs, partition images, boot images, temporary source backups and device logs
+are intentionally excluded.
+
+Current tested status
+---------------------
+
+The kernel can boot the modified HyperOS userspace to the Android UI. The
+following items were observed working during device testing:
+
+* Native 1800x2880 display output through the dual-DSI/DSC panel path.
+* Correct display colours after using the separately patched A650 ``libgsl.so``
+  in vendor. The required userspace patch is not part of this kernel tree.
+* SurfaceFlinger and the DRM Composer can submit frames and receive 120 Hz
+  vblank callbacks.
+* Novatek touch input and pen input, with the required touch firmware built
+  into the kernel firmware loader.
+* Ath11k Wi-Fi after adding the required built-in QCA6390 firmware and the
+  current compatibility glue.
+* Location worked when Wi-Fi was available.
+* Android data encryption could survive some reboot tests after the current
+  fscrypt, blk-crypto, ICE and UFS compatibility work.
+* The system reached the Android launcher and could run applications.
+
+These results are device observations from this exact experimental stack.
+They do not imply that every boot or every subsystem is stable.
+
+Known unresolved issues
+-----------------------
+
+The following problems are still present or were not fully validated:
+
+* Reboot is not reliable. Repeated boots can still hang at the Xiaomi logo or
+  boot animation. A data format sometimes appeared to make the first boot
+  succeed, but this is not an acceptable fix and the underlying encryption or
+  initialization race has not been isolated.
+* UI animation is severely janky and can look like slow motion. At 120 Hz,
+  scaled layers can fail DRM atomic validation with ``-E2BIG`` and
+  ``can't use split source``. The current 6.12 DPU code uses two rectangles of
+  one SSPP instead of dynamically assigning two independent VIG SSPPs.
+* ``No Last HW vsync`` in SurfaceFlinger dumps is not evidence of a broken
+  vblank callback. ``drmWaitVBlank`` and HWC3 VSYNC callbacks were observed at
+  approximately 8.33 ms. Do not patch SurfaceFlinger merely to hide this text.
+* A test that multiplied the DPU plane clock allowance for the two mixers
+  removed ``-E2BIG`` but produced corrupted output and roughly 200 ms frame
+  intervals. That test was reverted and is not included in this snapshot.
+* Only a 120 Hz display mode is currently exposed. The expected 60/90/120/144
+  mode set and refresh-rate switching are not implemented.
+* ClientTarget buffers are still observed as linear buffers with modifier 0;
+  the complete UBWC modifier path between gralloc, Composer and DRM is not
+  finished.
+* Suspend and resume remain suspect. ADB disconnects while the display is off,
+  and earlier tests observed UFS/ICE failures after suspend. The current UFS
+  recovery changes are experimental.
+* Camera, audio, flashlight, brightness control, automatic brightness,
+  Bluetooth, orientation sensors and several other peripheral functions are
+  missing or non-functional.
+* Battery capacity can be reported as 0 percent.
+* Physical-key support has not received complete regression testing.
+* FastRPC sensor/audio daemons can repeatedly fail to open ``/dev/adsprpc-smd``
+  because of userspace compatibility and SELinux denials.
+* Performance, thermal policy, CPU/GPU frequency policy and power hints are
+  not tuned for this userspace.
+* Occasional black or corrupted frames were observed during display tests.
+
+Display investigation notes
+---------------------------
+
+The panel can display correct pixels, so the basic panel, dual-DSI, DSC and
+backlight path has been brought up. The remaining performance problem is not
+fixed by suppressing DRM validation errors.
+
+For a scaled 1500x2400 layer at 1800x2880@120 Hz, the calculated DPU clock can
+be approximately 708 MHz while the SM8250 per-pipe limit is 460 MHz. The 6.12
+driver then attempts a wide-plane multirect layout on one SSPP. That layout
+cannot scale the two rectangles and is rejected with ``-E2BIG``. A proper fix
+should backport the virtual-plane/resource-manager design that can allocate two
+independent VIG SSPPs. Simply allowing a single SSPP to exceed its clock limit
+was tested and caused corrupted output.
+
+KernelSU note
+-------------
+
+KernelSU is vendored in this snapshot because the tested tree contains local
+changes that cannot be represented by a gitlink to the upstream KernelSU
+commit alone. Its upstream base commit is
+``0c0fdb960178fa12d80d6cbcfdcb6ad8be6a865d``.
+
+The vendored copy still contains bring-up-only shell-root/ADB diagnostic code.
+Review and remove that code before treating this tree as suitable for normal
+use. It is included here only to reproduce the current tested source state.
+
+Building
+--------
+
+Use a clean output directory and do not reuse configuration from another pipa,
+nabu, yupei or vendor kernel tree::
+
+    make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 pipa_defconfig
+    make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 olddefconfig
+    make O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 -j$(nproc) \
+        Image.gz qcom/sm8250-xiaomi-pipa.dtb
+
+Only the generated ``Image.gz`` and matching
+``qcom/sm8250-xiaomi-pipa.dtb`` should be inserted into a verified pipa boot
+image. Do not flash donor ``vendor_boot``, DTBO or vendor partitions from other
+devices.
+
+Safety and recovery
+-------------------
+
+Keep a known-working Xiaomi 4.19 boot image before testing this tree. This
+snapshot has booted on the test device, but it is not stable enough for daily
+use. A successful compilation or repack does not prove that a generated boot
+image is safe or functional on hardware.
